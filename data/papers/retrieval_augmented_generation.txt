@@ -1,0 +1,22 @@
+Title: Retrieval-Augmented Generation for Knowledge-Intensive Tasks (survey notes)
+
+Retrieval-Augmented Generation (RAG) combines a parametric language model with a
+non-parametric memory: a retriever fetches relevant passages from an external
+corpus, and a generator conditions on both the query and the retrieved evidence
+to produce an answer. This decouples knowledge storage from model weights, so
+facts can be updated by re-indexing documents instead of retraining the model.
+
+The canonical formulation marginalizes over retrieved documents: RAG-Sequence
+uses the same retrieved set for the whole output, while RAG-Token can draw on
+different documents per generated token. The retriever is typically a dense
+dual encoder (query encoder + passage encoder) trained so relevant
+query-passage pairs score highly under inner product, served with an
+approximate nearest neighbor index such as FAISS.
+
+Practical benefits observed across open-domain QA benchmarks: higher factual
+accuracy, fewer hallucinations compared to closed-book generation, and
+provenance — generated claims can be traced to source passages. Failure modes
+include retrieval misses on rare entities, distraction by topically similar but
+irrelevant passages, and the generator overriding retrieved evidence with
+parametric priors. Grounding instructions and citation-forcing prompts reduce
+but do not eliminate these errors.

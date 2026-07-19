@@ -1,0 +1,31 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+.python-version
+
+# Environment
+.env
+
+# Index artifacts (rebuild with scripts/build_index.py)
+index/
+*.faiss
+*.pkl
+
+# Model cache
+.cache/
+
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
+
+# Test
+.pytest_cache/
+.coverage
+htmlcov/

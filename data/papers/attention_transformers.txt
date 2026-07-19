@@ -1,0 +1,21 @@
+Title: Self-Attention and the Transformer Architecture (survey notes)
+
+The Transformer architecture replaced recurrence with self-attention, allowing
+every token in a sequence to attend directly to every other token. Scaled
+dot-product attention computes similarity between query and key vectors, then
+uses the resulting weights to mix value vectors. Multi-head attention runs
+several attention operations in parallel over different learned projections,
+letting the model capture different relationship types (syntactic, positional,
+semantic) simultaneously.
+
+Because self-attention has no inherent notion of order, positional encodings
+(sinusoidal or learned) are added to token embeddings. The original
+encoder-decoder Transformer used 6 layers each; the decoder adds causal masking
+so a position can only attend to earlier positions.
+
+Key practical findings: attention scales quadratically with sequence length,
+which motivated later work on sparse, linear, and sliding-window attention.
+Layer normalization placement (pre-norm vs post-norm) strongly affects training
+stability at depth. Transformers now dominate language modeling, vision (ViT),
+and speech, largely because self-attention parallelizes well on modern
+accelerators compared to recurrent networks.

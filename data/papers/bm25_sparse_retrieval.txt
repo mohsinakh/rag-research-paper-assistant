@@ -1,0 +1,23 @@
+Title: BM25 and Sparse Lexical Retrieval (survey notes)
+
+BM25 (Best Matching 25) is a probabilistic ranking function that scores a
+document against a query using term frequency, inverse document frequency, and
+document length normalization. Term frequency saturates via the k1 parameter —
+the tenth occurrence of a term adds far less than the first — and the b
+parameter controls how strongly scores are normalized by document length
+relative to the corpus average.
+
+Despite its age, BM25 remains a strong baseline in modern retrieval
+benchmarks. It excels precisely where dense retrievers struggle: exact keyword
+matches, rare entities, model numbers, error codes, and out-of-domain
+vocabulary that an embedding model never saw during training. Conversely, BM25
+fails on vocabulary mismatch — synonyms, paraphrases, and cross-lingual queries
+score zero when no query term appears in the document.
+
+Hybrid retrieval systems exploit this complementarity: dense vectors capture
+semantic similarity while BM25 anchors exact lexical matches. Common fusion
+strategies include weighted score interpolation (after min-max normalization)
+and Reciprocal Rank Fusion (RRF), which combines ranked lists without needing
+comparable score scales. Empirically, hybrid retrieval outperforms either
+method alone on heterogeneous corpora and reduces downstream LLM hallucination
+by supplying more reliably relevant context.

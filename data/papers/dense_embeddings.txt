@@ -1,0 +1,22 @@
+Title: Dense Sentence Embeddings and Contrastive Learning (survey notes)
+
+Dense retrieval encodes queries and passages into a shared vector space where
+semantic similarity corresponds to inner product or cosine similarity.
+Sentence-embedding models are commonly trained with contrastive objectives:
+pull representations of matched pairs together and push mismatched pairs
+apart. In-batch negatives make this efficient — every other example in the
+batch serves as a negative — while hard negatives mined from BM25 or an earlier
+model checkpoint sharpen the decision boundary.
+
+Sentence-BERT style bi-encoders encode each text independently, enabling
+offline passage indexing and fast approximate nearest neighbor search with
+libraries like FAISS. Cross-encoders, which jointly encode the query-passage
+pair, are more accurate but too slow for first-stage retrieval; they are
+typically used to rerank a candidate pool produced by a bi-encoder or BM25.
+
+Normalizing embeddings to unit length makes inner-product search equivalent to
+cosine similarity, which simplifies index choice (IndexFlatIP in FAISS).
+Known weaknesses of dense retrieval: poor generalization to domains far from
+training data, insensitivity to exact tokens (dates, IDs, code symbols), and
+degraded performance on very long documents without chunking. Chunk size and
+overlap are therefore first-order tuning knobs in RAG systems.
