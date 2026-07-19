@@ -187,4 +187,3 @@ scripts/
 data/papers/     demo corpus (drop your own files here)
 tests/           offline retrieval tests
 ```
-# RAG-Research-Paper-Assistant
