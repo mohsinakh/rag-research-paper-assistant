@@ -1,189 +1,162 @@
-# RAG-Based Research Paper Assistant
+# RAG Research Paper Assistant
 
-**Hybrid retrieval-augmented generation over academic papers — FAISS dense
-vector search + BM25 keyword retrieval fused with Reciprocal Rank Fusion,
-served as a production-style FastAPI service with grounded, citation-forcing
-LLM synthesis.**
+Ask questions about a folder of papers and get answers that cite their sources. It is a FastAPI service that searches by meaning (**FAISS**) and by exact keyword (**BM25**), merges the two rankings, and asks an LLM to answer only from what was found.
 
-Runs fully offline out of the box (local embeddings + local Ollama LLM), or
-against the Claude API when a key is provided.
+It can run entirely on your machine with local embeddings and Ollama, or use the Claude API if you add a key.
 
----
+## Why search twice?
 
-## Why hybrid retrieval?
+Each method misses what the other finds.
 
-Dense and sparse retrieval fail in complementary ways:
-
-| Query type | Dense (embeddings) | BM25 (keywords) |
+| The question | Meaning (embeddings) | Keywords (BM25) |
 |---|---|---|
-| Paraphrase / semantic ("how do models forget less?") | ✅ strong | ❌ vocabulary mismatch |
-| Exact terms — model names, acronyms, parameters ("k1 in BM25") | ❌ token-insensitive | ✅ strong |
-| Rare entities / out-of-domain vocabulary | ❌ unseen in training | ✅ exact match |
+| Is worded differently from the paper | Finds it | Often misses it |
+| Contains an exact term, acronym or parameter such as `k1` | Can miss it | Finds it |
 
-Fusing both rankers supplies more reliably relevant context to the LLM, which
-directly reduces hallucination: the generator is instructed to answer **only**
-from retrieved passages and cite every claim inline as `[source: filename]`.
-
-## Architecture
-
-```
-data/papers (PDF, DOCX, HTML, MD, TXT, CSV, JSON, TeX, RST)
-        │
-        │  per-format loaders (pypdf, python-docx, BeautifulSoup, ...)
-        │  + LangChain RecursiveCharacterTextSplitter (800 chars, 120 overlap)
-        ▼
-     chunks ──► sentence-transformers (all-MiniLM-L6-v2, L2-normalized)
-        │              │
-        │              ▼
-        │        FAISS IndexFlatIP  (inner product == cosine)
-        │
-        └──────► BM25Okapi inverted keyword scoring
-                       │
-   query ──► dense top-k ┐
-        └──► bm25  top-k ┴──► weighted Reciprocal Rank Fusion ──► top-k chunks
-                                              │
-                                              ▼
-                        LLM synthesis with [source: file] citations
-                        Claude (if API key) ──else──► local Ollama (llama3.1)
-```
-
-**Fusion formula** (no score normalization needed — RRF works on ranks):
-
-```
-score(chunk) = w_dense / (k + rank_dense + 1) + (1 - w_dense) / (k + rank_bm25 + 1)
-```
-
-Defaults: `k = 60`, `w_dense = 0.5`, both retrievers over-fetch 3× before
-fusion. All tunable via environment variables (`app/config.py`).
-
-## Tech stack
-
-| Layer | Choice | Why |
-|---|---|---|
-| API | FastAPI + Pydantic | typed request/response models, auto OpenAPI docs |
-| Dense index | FAISS `IndexFlatIP` | exact cosine search; swaps to HNSW/IVF at scale |
-| Sparse index | rank-bm25 (`BM25Okapi`) | strong lexical baseline, zero infra |
-| Embeddings | sentence-transformers MiniLM | local, free, 384-dim, fast on CPU |
-| Chunking | LangChain `RecursiveCharacterTextSplitter` | paragraph-aware overlapping windows |
-| Ingestion | pypdf, python-docx, BeautifulSoup | per-format loader registry |
-| Synthesis | Claude API → Ollama fallback | grounded generation, offline-capable |
-
-## Supported file formats
-
-Drop files into `data/papers/` and hit `POST /reindex`:
-
-| Format | Extensions | Loader |
-|---|---|---|
-| PDF | `.pdf` | pypdf page-text extraction |
-| Word | `.docx` | python-docx — paragraphs + tables |
-| HTML | `.html` `.htm` | BeautifulSoup, scripts/nav/footer stripped |
-| Markdown / text | `.md` `.markdown` `.txt` | raw text |
-| Tabular | `.csv` `.tsv` | raw text (rows chunk naturally) |
-| JSON | `.json` | flattened to `key: value` lines |
-| Academic markup | `.tex` `.rst` | raw text |
-
-Unreadable or unsupported files are skipped with a logged warning — one bad
-file never fails the index build. `GET /health` reports the live format list.
+Every result shows its rank in both searches, so you can see which one found it.
 
 ## Quickstart
 
+You need Python 3.10 or later and, for a local model, [Ollama](https://ollama.com).
+
 ```bash
+git clone https://github.com/mohsinakh/rag-research-paper-assistant.git
+cd rag-research-paper-assistant
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 
-# LLM backend — either works:
-#   a) local Ollama (default):  ollama serve && ollama pull llama3.1
-#   b) Claude API:              cp .env.example .env  # add ANTHROPIC_API_KEY
-
-# Build the index (also happens automatically on first server start)
-python scripts/build_index.py
-
-# Run the service
-uvicorn app.main:app --reload
+ollama pull llama3.1              # and keep Ollama running
+uvicorn app.main:app
 ```
 
-Interactive API docs: `http://localhost:8000/docs`
-
-## API
-
-### `POST /query`
+The first start downloads the embedding model and indexes four short sample documents. After that, open **http://localhost:8000/docs** to try it in the browser, or ask from the terminal:
 
 ```bash
 curl -s localhost:8000/query \
   -H 'Content-Type: application/json' \
-  -d '{"question": "Why does hybrid retrieval reduce hallucinations?", "top_k": 5}'
+  -d '{"question": "What do k1 and b do in BM25?", "top_k": 3}'
 ```
+
+The response has this shape (the values are examples):
 
 ```json
 {
-  "answer": "...grounded answer with [source: ...] citations...",
+  "answer": "k1 controls ... [source: bm25_sparse_retrieval.txt]",
   "mode": "ollama",
   "sources": [
-    {"source": "bm25_sparse_retrieval.txt", "text": "...", "score": 0.016,
-     "dense_rank": 0, "bm25_rank": 2}
+    {
+      "source": "bm25_sparse_retrieval.txt",
+      "text": "...",
+      "score": 0.0164,
+      "dense_rank": 0,
+      "bm25_rank": 0
+    }
   ],
-  "latency_ms": 312.4
+  "latency_ms": 2140.5
 }
 ```
 
-- `mode` — which backend answered: `"claude"`, `"ollama"`, or `"unavailable"`
-  (no backend reachable; sources still returned).
-- Every source reports its `dense_rank` **and** `bm25_rank`, so you can see
-  which retriever surfaced each passage — useful for debugging fusion weights.
+Ranks start at 0. A `null` rank means that search did not return the passage.
 
-### `GET /health` — index stats, embedding model, active LLM backend, supported formats
+To use the Claude API instead of Ollama, run `cp .env.example .env` and set `ANTHROPIC_API_KEY`. Ollama is still used if that call fails.
 
-### `POST /reindex` — full rebuild from `data/papers/` after adding documents
+## Use your own papers
 
-## Engineering decisions
+1. Put the files in `data/papers/`. Subfolders are not read.
+2. Rebuild the index with `curl -X POST localhost:8000/reindex`.
 
-- **RRF over score interpolation** — cosine similarities and BM25 scores live
-  on incomparable scales; rank-based fusion sidesteps normalization entirely.
-- **L2-normalized embeddings + `IndexFlatIP`** — makes inner product equal
-  cosine similarity; exact search keeps evaluation honest at demo scale.
-- **Grounding + citation-forcing prompt** — the LLM must answer only from
-  retrieved context and cite per-claim; refuses when context lacks the answer.
-- **Graceful degradation** — Claude → Ollama → structured error with sources.
-  The service never 500s because an LLM is down.
-- **Loader registry** — adding a file format is one function + one dict entry.
-- **Offline test suite** — tests use deterministic synthetic embeddings, so CI
-  never downloads a model and runs in seconds.
-
-## Scaling path
-
-Current implementations are deliberately simple and correct; each swaps
-behind the same `HybridRetriever` interface:
-
-| Bottleneck (at ~1M+ chunks) | Swap |
+| Type | Extensions |
 |---|---|
-| Full re-embed on every reindex | file-hash incremental indexing, `faiss.add()` append |
-| Exact `IndexFlatIP` search | `IndexHNSWFlat` / `IndexIVFFlat` / `IVFPQ` compression |
-| Pure-Python BM25 (O(N)/query) | SQLite FTS5, Tantivy, or OpenSearch |
-| Blocking in-request reindex | background build + atomic blue-green index swap |
-| Single-stage retrieval quality | cross-encoder reranking of the fused top-50 |
-| FAISS + pickle persistence | Qdrant / pgvector (upserts, filters, native hybrid) |
+| PDF and Word | `.pdf` `.docx` |
+| Web and text | `.html` `.htm` `.md` `.markdown` `.txt` |
+| Data | `.csv` `.tsv` `.json` |
+| Academic markup | `.tex` `.rst` |
+
+A file that cannot be read is skipped with a message, so it does not stop the others. Scanned PDFs need text recognition first, because only embedded text is read.
+
+## How it works
+
+```text
+your papers ─► extract text ─► chunks of 800 characters, 120 overlapping
+                                   │
+                     ┌─────────────┴─────────────┐
+                     ▼                           ▼
+             MiniLM embeddings              BM25 keywords
+              in a FAISS index
+                     │                           │
+question ───────────►└────► reciprocal rank ◄────┘
+                               fusion
+                                 │ best passages
+                                 ▼
+                   Claude, or Ollama if there is no key
+                                 │
+                                 ▼
+                    answer with [source: file] citations
+```
+
+The two searches score on different scales, so the scores cannot simply be added. Reciprocal rank fusion uses positions instead:
+
+```text
+score = w / (60 + dense_rank + 1) + (1 - w) / (60 + bm25_rank + 1)      w = 0.5
+```
+
+If no LLM can be reached, `/query` still answers with the passages it found and sets `mode` to `"unavailable"`.
+
+## API
+
+| Endpoint | What it does |
+|---|---|
+| `POST /query` | Answers a question. `top_k` is optional, from 1 to 20 |
+| `POST /reindex` | Rebuilds the index from `data/papers/` |
+| `GET /health` | Number of chunks, models in use and supported file types |
+
+## Settings
+
+Set these in `.env` or the environment. The full list is in [`app/config.py`](app/config.py).
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `ANTHROPIC_API_KEY` | empty | Turns on the Claude API |
+| `LLM_MODEL` | `claude-opus-4-8` | Model used with that key |
+| `OLLAMA_MODEL` | `llama3.1` | Local model |
+| `OLLAMA_BASE_URL` | `http://localhost:11434` | Where Ollama is running |
+| `TOP_K` | `5` | Passages given to the LLM |
+| `DENSE_WEIGHT` | `0.5` | Above 0.5 favours meaning, below favours keywords |
+| `CHUNK_SIZE` / `CHUNK_OVERLAP` | `800` / `120` | In characters. Reindex after changing them |
+| `EMBEDDING_MODEL` | `all-MiniLM-L6-v2` | Reindex after changing it |
 
 ## Tests
 
 ```bash
-pytest
+python -m pytest
 ```
 
-Covers chunking, BM25 exact-keyword recall, hybrid fusion ranking, both-ranker
-participation, and index save/load round-trip — all offline.
+Five tests cover chunking, keyword search, fusion, and saving and loading the index. They use made-up embeddings, so they need no model download and finish in seconds. They do not measure the quality of the answers.
+
+## Known limits
+
+- Citations come from the prompt. The service does not check that each one supports its claim.
+- Citations name the file, not the page.
+- There is no login or rate limit, so do not put it on the open internet as it is.
+- `/reindex` embeds everything again, which takes a while for a large collection.
+
+For a much larger collection, the parts to change first are the exact FAISS index (to HNSW or IVF), in-memory BM25 (to a search engine such as OpenSearch) and the full reindex (to one that only processes changed files). Reranking the merged results with a cross-encoder is the next step for quality.
 
 ## Project layout
 
-```
+```text
 app/
-  main.py        FastAPI service (/query, /health, /reindex)
-  ingest.py      multi-format loaders + chunking
-  embeddings.py  sentence-transformers wrapper
-  retrieval.py   FAISS + BM25 + RRF hybrid retriever, index persistence
-  synthesis.py   LLM synthesis (Claude -> Ollama fallback) with citations
-  config.py      env-driven settings
-scripts/
-  build_index.py offline index build
-data/papers/     demo corpus (drop your own files here)
-tests/           offline retrieval tests
+  main.py          the three endpoints
+  ingest.py        file loaders and chunking
+  embeddings.py    sentence-transformers
+  retrieval.py     FAISS, BM25 and rank fusion
+  synthesis.py     the prompt, Claude and Ollama
+  config.py        settings
+scripts/build_index.py    builds the index without starting the server
+data/papers/              sample documents, and yours
+tests/                    offline tests
 ```
+
+---
+
+[Mohsin Abbas](https://github.com/mohsinakh) · [Portfolio](https://mohsinkhan.online) · [LinkedIn](https://www.linkedin.com/in/mohsin-abbas-7252b126b)
